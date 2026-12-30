@@ -1,0 +1,2 @@
+46f54ef90a9c8417a67b427869b09265a441dd9548906aae9f6dc6f42ffbaed1  Cerca-Android-arm64.apk
+88154b69ef32ae6e802a0900b12b919f4affc67781bf6aca94a914e7b0eb9366  Cerca-Windows-x64.exe
