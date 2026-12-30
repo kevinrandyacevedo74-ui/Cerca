@@ -4,3 +4,7 @@
 *.jks
 *.apk
 *.exe
+
+*.sqlite*
+*.p12
+.env*

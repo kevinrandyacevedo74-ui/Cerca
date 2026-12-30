@@ -1,6 +1,6 @@
 [package]
 name = "cerca"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.88"
 
@@ -26,8 +26,14 @@ opt-level = 2
 strip = true
 
 [workspace]
-members = ["core"]
+members = ["core", "server"]
 resolver = "2"
 
 [patch.crates-io]
 robius-android-env = { path = "android/activity" }
+
+[dependencies.serde_json]
+version = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version="0.61",features=["Win32_Security_Cryptography","Win32_Foundation"] }

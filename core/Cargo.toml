@@ -1,6 +1,6 @@
 [package]
 name = "cerca-core"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.88"
 
@@ -14,3 +14,9 @@ serde_json = "1"
 sha2 = "0.10"
 spake2 = "0.4"
 rand = "0.8"
+ureq = { version = "=3.1.4", default-features = false, features = ["rustls", "json"] }
+chacha20poly1305 = "0.10"
+argon2 = "0.5"
+zeroize = "1"
+hex = "0.4"
+hkdf = "0.12"

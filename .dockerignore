@@ -1,0 +1,6 @@
+target
+.git
+.env*
+*.sqlite*
+*.p12
+*.jks
