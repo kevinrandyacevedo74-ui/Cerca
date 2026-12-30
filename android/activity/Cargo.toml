@@ -1,0 +1,9 @@
+[package]
+name = "robius-android-env"
+version = "0.2.0"
+edition = "2021"
+publish = false
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21.1"
+android-activity = { version = "0.6", features = ["native-activity"] }

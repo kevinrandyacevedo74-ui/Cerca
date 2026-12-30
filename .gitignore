@@ -1,0 +1,6 @@
+/target/
+/dist/
+*.keystore
+*.jks
+*.apk
+*.exe
