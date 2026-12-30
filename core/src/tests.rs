@@ -8,21 +8,21 @@ fn pair() -> (TcpStream, TcpStream) {
     (tx, listener.accept().unwrap().0)
 }
 
-fn exercise(data: &[u8], pin: &str, accept: bool) -> bool {
+fn exercise(data: &[u8], key: &[u8; 32], accept: bool) -> bool {
     let source = tempdir().unwrap();
     let dest = tempdir().unwrap();
     let path = source.path().join("foto.jpg");
     fs::write(&path, data).unwrap();
     let (tx, rx) = pair();
     let (sent, received) = thread::scope(|s| {
-        let sender = s.spawn(|| send(tx, pin, &path, "foto.jpg", |_| {}));
+        let sender = s.spawn(|| send(tx, key, &path, "foto.jpg", |_| {}));
         let result = receive(
             rx,
-            "039174",
+            &[4; 32],
             dest.path(),
             |offer| {
                 assert_eq!(
-                    pin, "039174",
+                    key, &[4; 32],
                     "una clave incorrecta no debe revelar metadatos"
                 );
                 assert_eq!(offer.size, data.len() as u64);
@@ -45,19 +45,19 @@ fn exercise(data: &[u8], pin: &str, accept: bool) -> bool {
 
 #[test]
 fn multiple_frames() {
-    assert!(exercise(&vec![234; CHUNK * 3 + 57], "039174", true));
+    assert!(exercise(&vec![234; CHUNK * 3 + 57], &[4; 32], true));
 }
 #[test]
 fn empty() {
-    assert!(exercise(b"", "039174", true));
+    assert!(exercise(b"", &[4; 32], true));
 }
 #[test]
-fn wrong_pin() {
-    assert!(!exercise(b"private", "039175", true));
+fn wrong_key() {
+    assert!(!exercise(b"private", &[5; 32], true));
 }
 #[test]
 fn rejected() {
-    assert!(!exercise(b"private", "039174", false));
+    assert!(!exercise(b"private", &[4; 32], false));
 }
 #[test]
 fn bad_names() {
@@ -94,7 +94,7 @@ fn interrupted_or_corrupt() {
         let dir = tempdir().unwrap();
         let (tx, rx) = pair();
         let sender = thread::spawn(move || {
-            let mut c = authenticate(tx, "123456", true).unwrap();
+            let mut c = authenticate(tx, &[9; 32], true).unwrap();
             c.send(br#"{"name":"ok.txt","size":4}"#).unwrap();
             assert_eq!(c.read().unwrap(), b"accept");
             c.send(b"abcd").unwrap();
@@ -104,7 +104,7 @@ fn interrupted_or_corrupt() {
         });
         assert!(receive(
             rx,
-            "123456",
+            &[9; 32],
             dir.path(),
             |_| true,
             |_| {},

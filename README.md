@@ -1,56 +1,61 @@
 # Cerca
 
-Envía archivos entre un PC y un teléfono o tableta Huawei por la red local. Puedes enviar en ambos sentidos. Funciona sin cuenta, conexión a internet ni servicios de Google.
+Comparte archivos entre Windows y tus teléfonos o tabletas Huawei. Inicia sesión con la misma cuenta de Cerca en cada equipo. Puedes enviar directamente por la red local o dejar un archivo cifrado en el buzón de otro equipo, incluso si está apagado.
 
-**[Descargar desde GitHub Releases](https://github.com/kevinrandyacevedo74-ui/Cerca/releases)**
+**[Descargas para Windows y Android](https://github.com/kevinrandyacevedo74-ui/Cerca/releases)**
 
 | Dispositivo | Archivo | Requisitos |
 | --- | --- | --- |
-| PC | `Cerca-Windows-x64.exe` | Windows 10 u 11 de 64 bits, procesador Intel o AMD |
+| PC | `Cerca-Windows-x64.exe` | Windows 10 u 11 de 64 bits, Intel o AMD |
 | Teléfono o tableta | `Cerca-Android-arm64.apk` | ARM64, Android 10 o posterior (API 29+), OpenGL ES 3 y soporte de APK |
 
-En Huawei importa la compatibilidad del dispositivo con las API de Android. EMUI y algunas versiones de HarmonyOS admiten APK. HarmonyOS NEXT sin esa compatibilidad queda fuera de esta versión. La primera versión es experimental y aún requiere pruebas en dispositivos físicos.
+Se admiten dispositivos con EMUI y versiones de HarmonyOS compatibles con esas API de Android. HarmonyOS NEXT sin compatibilidad APK queda fuera. Cerca usa un protocolo propio y no necesita servicios de Google. Está en pruebas. Falta verificar el conjunto en hardware Huawei y Windows.
 
-## Primer envío
+## Vincular los equipos
 
-1. Abre el ejecutable portátil en el PC. Si Windows pregunta por el acceso de red, permítelo solo en una red privada de confianza. El ejecutable no tiene firma de editor de Windows.
-2. Descarga e instala el APK en el Huawei desde la publicación de este repositorio. Si tu sistema requiere autorización para instalar desde el navegador o el gestor de archivos, puedes retirarla después de la instalación.
-3. Conecta ambos equipos a la misma Wi‑Fi. Abre Cerca en los dos y mantén las pantallas activas hasta que termine el envío.
-4. En el origen, pulsa **Elegir archivo**. En el PC también puedes arrastrar un archivo a la ventana. Elige el equipo de destino por su nombre e IP.
-5. Introduce en el origen las seis cifras que muestra el destinatario en **Para recibir**. Pulsa **Solicitar envío**.
-6. En el destino, comprueba el nombre y el tamaño y pulsa **Aceptar y guardar**. Tienes 90 segundos. Espera el mensaje de confirmación.
+1. Actualiza **ambos** equipos a la versión 0.2.0. Las conexiones con la versión anterior son incompatibles. El ejecutable de Windows es portátil y no lleva firma de editor. El APK mantiene el identificador y la firma de la primera versión.
+2. Con Internet, abre Cerca en el primer equipo y pulsa **Crear cuenta**. Usa un nombre de 3 a 40 caracteres (letras a-z, números, punto, guion y guion bajo) y una contraseña única de 10 caracteres o más. Asigna un nombre identificable al equipo, como «PC de casa».
+3. Guarda la contraseña en un gestor. No hay restablecimiento ni recuperación de archivos si la olvidas. Para poder escribirla también en la pantalla táctil, usa caracteres presentes en el teclado de Cerca.
+4. En cada equipo adicional pulsa **Iniciar sesión** con las mismas credenciales y otro nombre de equipo. Las sesiones se conservan al reiniciar. No tienes que emparejar con códigos ni introducir una IP.
+5. La lista se actualiza cada 12 segundos con la app en reposo. También puedes pulsar **Actualizar dispositivos y buzón**.
 
-Los archivos recibidos se guardan en **Descargas/Cerca** en Windows y en **Descargas** en Android. Windows numera los duplicados. En Android el sistema administra los nombres. El teléfono puede necesitar espacio adicional para una copia temporal del archivo.
+## Enviar y recibir
 
-## Si los equipos no aparecen
+Pulsa **Elegir archivo** o arrastra un archivo a la ventana del PC. Elige un dispositivo vinculado y confirma el método de envío.
 
-- Pulsa **Conectar por IP** después de elegir el archivo e introduce la IPv4 privada del receptor. Si hay varias, prueba la de la red Wi‑Fi compartida. El PIN cambia después de cada intento de conexión entrante.
-- Algunas redes para invitados impiden la comunicación entre equipos, incluso por IP. Usa una red privada que permita conexiones entre clientes. Las VPN y los adaptadores virtuales pueden cambiar las rutas.
-- Cerca usa el puerto **42836 UDP** para descubrir equipos y **42836 TCP** para enviar. Revisa el permiso de la aplicación en el firewall de la red privada. No abras puertos en el router.
-- En Huawei, mantén Cerca en primer plano durante el envío. Si se interrumpe, vuelve a intentarlo con el PIN actual.
+- **Enviar por Internet** funciona entre redes diferentes. El receptor puede estar desconectado. Cuando abra Cerca, verá el archivo en **Recibidos**. Al pulsar **Descargar** se verifica, se guarda y se solicita al servidor que borre la copia. **Descartar** la elimina sin guardarla. El aviso de envío confirma la subida al buzón, no la descarga por el destinatario.
+- **Enviar por red local** aparece si se detecta el otro equipo en la misma red privada. Funciona sin Internet después de iniciar sesión y sincronizar los dispositivos en ambos extremos. Mantén ambas aplicaciones abiertas y acepta la solicitud en el destino antes de 90 segundos. En Windows permite Cerca en redes privadas. Se usan UDP y TCP en el puerto 42836. Las redes de invitados pueden impedir la detección.
+- En Windows, busca los archivos en **Descargas/Cerca**. En Android, en **Descargas**. Mantén la aplicación en primer plano durante cada subida o descarga. Android puede requerir espacio para una copia temporal.
 
-## Alcance y privacidad
+### Límites de la versión de prueba
 
-Cerca se instala en ambos extremos y usa su propio protocolo. Esta versión envía un archivo cada vez. No se conecta a Quick Share, Huawei Share ni Bluetooth y no crea una red Wi‑Fi Direct. La selección se hace dentro de la aplicación.
+El buzón admite hasta **100 MiB por archivo**, 20 envíos y 200 MiB en total por cuenta, sujetos al espacio compartido disponible. Las copias caducan a las **24 horas** desde el inicio del envío. Los envíos incompletos caducan a la hora. La limpieza se ejecuta cada cinco minutos. Para archivos mayores usa la red local. Se transfiere un archivo a la vez.
 
-Durante la búsqueda se anuncian por UDP un identificador temporal y el tipo de equipo. Los dispositivos de la red pueden ver la IP y esos anuncios. El PIN se verifica mediante SPAKE2 y la clave resultante se utiliza con Noise NNpsk0, X25519 y ChaCha20-Poly1305. Los metadatos y el contenido viajan cifrados por TCP. El receptor valida el tamaño y el SHA-256 antes de guardar y confirma el resultado al emisor. Usa una red de confianza, protege el PIN y rechaza las solicitudes inesperadas. El protocolo aún no cuenta con una auditoría de seguridad independiente.
+En **Mis dispositivos** puedes desvincular un equipo o cerrar la sesión actual. Esto requiere Internet, invalida el acceso al servidor y elimina los envíos pendientes relacionados con ese equipo. Los demás equipos actualizan la lista en su próxima sincronización. Las copias descargadas permanecen en disco. Un dispositivo sin conexión conserva su información local hasta sincronizar.
+
+## Privacidad y disponibilidad
+
+El cliente deriva secretos separados de autenticación y cifrado con Argon2id y HKDF. La contraseña y la clave de archivos permanecen en los clientes. El servidor guarda un verificador Argon2id y los resúmenes de los tokens de sesión. Los nombres y contenidos de los archivos viajan cifrados con XChaCha20-Poly1305 en bloques de 1 MiB a través de HTTPS. El servidor conoce el nombre de usuario, nombres e identificadores de equipos, actividad, tamaños y destinatarios. En la red local se anuncia un identificador de dispositivo y se usa Noise con una clave derivada para la pareja de equipos. El protocolo no cuenta con auditoría independiente.
+
+Windows protege la sesión con DPAPI y Android usa almacenamiento privado con copia de seguridad desactivada. Trata todos los equipos de tu cuenta como equipos de confianza. Las credenciales son propias de Cerca y no deben coincidir con las de Google o GitHub.
+
+El servidor de esta versión está alojado en Railway. Su continuidad depende de los recursos y del saldo del proyecto. El buzón es temporal. Conserva tus originales hasta confirmar la recepción.
 
 ## Desarrollo
 
-El código de la aplicación, la interfaz egui/eframe, el transporte y el empaquetador están escritos en Rust. El proyecto Android incluye un manifiesto y recursos XML. La dependencia `robius-file-picker` usa internamente un puente Java para el selector de documentos y MediaStore. El adaptador local de Rust en `android/activity` le proporciona la actividad real de Android. No se requiere Google Play Services.
+La interfaz, el transporte, el servidor y el empaquetador están escritos en Rust. Se usan egui/eframe, axum y SQLite. Android también necesita XML para el manifiesto y los recursos. La dependencia `robius-file-picker` incluye un puente Java para el selector del sistema y MediaStore. El adaptador de `android/activity` proporciona la actividad Android actual.
 
-Instala Rust estable reciente mediante rustup. Desde la raíz del proyecto ejecuta lo siguiente para probar y abrir la aplicación de escritorio.
+Con Rust estable reciente y las herramientas de compilación de tu sistema puedes ejecutar lo siguiente.
 
 ```sh
 cargo test --locked --workspace
 cargo run --locked --release --bin cerca
+cargo run --locked --release -p cerca-server
 ```
 
-La prueba opcional de integración requiere una interfaz IPv4 privada y los puertos de Cerca libres. Inicia el servicio real y transfiere un archivo de prueba en la misma máquina.
+El servidor local escucha en 127.0.0.1 y usa `cerca.sqlite`. Configura `CERCA_BIND`, `PORT` y `CERCA_DATABASE` para otras instalaciones. Para producción, usa una única instancia con disco persistente en `/data`, terminación HTTPS y comprobación de salud en `/health`. Se incluyen Dockerfile y railway.toml. El cliente compilado usa la URL HTTPS de `DEFAULT_SERVER` en `core/src/cloud.rs`. Cambiar de servidor requiere recompilar y volver a vincular. No subas claves, bases de datos ni sesiones al repositorio.
 
-```sh
-cargo test --locked -p cerca local_service_receives_and_changes_pin -- --ignored
-```
+La prueba de integración local lanza un servidor aislado y comprueba registro, autenticación, aislamiento entre cuentas, transferencia, eliminación y revocación. La prueba opcional `hosted_mailbox` utiliza el servidor real con una cuenta sintética, borra el envío y revoca ambas sesiones.
 
 ### Compilar para Windows
 

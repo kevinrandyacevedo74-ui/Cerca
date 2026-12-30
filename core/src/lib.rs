@@ -1,9 +1,10 @@
 //! Transport independent of the graphical frontend.
+pub mod cloud;
 mod discovery;
 mod wire;
 use anyhow::{bail, ensure, Context, Result};
 pub use discovery::{addresses, discover, local, Peer, PORT};
-use rand::{rngs::OsRng, Rng};
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -20,10 +21,6 @@ use wire::{Channel, CHUNK};
 pub struct Offer {
     pub name: String,
     pub size: u64,
-}
-
-pub fn fresh_pin() -> String {
-    format!("{:06}", OsRng.gen_range(0..1_000_000))
 }
 
 pub fn validate(name: &str) -> Result<()> {
@@ -76,18 +73,13 @@ pub fn publish(tmp: NamedTempFile, name: &str) -> Result<PathBuf> {
     bail!("Hay demasiadas copias con ese nombre")
 }
 
-fn authenticate(socket: TcpStream, pin: &str, sender: bool) -> Result<Channel> {
-    ensure!(
-        pin.len() == 6 && pin.bytes().all(|b| b.is_ascii_digit()),
-        "Se necesitan seis cifras"
-    );
-    Channel::connect(socket, pin, sender)
-        .context("Verifica el PIN actual y que el otro equipo esté libre")
+fn authenticate(socket: TcpStream, key: &[u8; 32], sender: bool) -> Result<Channel> {
+    Channel::connect(socket, key, sender).context("No se pudo autenticar el equipo vinculado.")
 }
 
 pub fn send(
     socket: TcpStream,
-    pin: &str,
+    key: &[u8; 32],
     path: &Path,
     name: &str,
     mut progress: impl FnMut(u64),
@@ -100,7 +92,7 @@ pub fn send(
         name: name.to_owned(),
         size: meta.len(),
     };
-    let mut channel = authenticate(socket, pin, true)?;
+    let mut channel = authenticate(socket, key, true)?;
     channel.send(&serde_json::to_vec(&offer)?)?;
     channel.timeout(100)?;
     ensure!(
@@ -135,13 +127,13 @@ pub const WAIT: Duration = Duration::from_secs(90);
 
 pub fn receive(
     socket: TcpStream,
-    pin: &str,
+    key: &[u8; 32],
     dir: &Path,
     approve: impl FnOnce(&Offer) -> bool,
     mut progress: impl FnMut(u64),
     save: impl FnOnce(NamedTempFile, &str) -> Result<String>,
 ) -> Result<String> {
-    let mut channel = authenticate(socket, pin, false)?;
+    let mut channel = authenticate(socket, key, false)?;
     let offer: Offer = serde_json::from_slice(channel.read()?)?;
     validate(&offer.name)?;
     if !approve(&offer) {

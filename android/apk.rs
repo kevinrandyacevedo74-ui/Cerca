@@ -21,6 +21,8 @@ fn main() {
     run(Command::new("cargo")
         .env("ANDROID_BUILD_TOOLS_VERSION", "35.0.0")
         .env("ANDROID_PLATFORM", "35")
+        .env("CC_aarch64_linux_android", &linker)
+        .env("AR_aarch64_linux_android", linker.with_file_name("llvm-ar"))
         .env("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", linker)
         .env(
             "CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS",

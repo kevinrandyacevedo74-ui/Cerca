@@ -1,7 +1,7 @@
-//! Cerca v1. SPAKE2 verifies a one-use PIN. Noise protects all subsequent frames.
-use anyhow::{anyhow, ensure, Context, Result};
+//! Local channel authenticated with the account key for this pair of devices.
+use anyhow::{ensure, Context, Result};
 use snow::TransportState;
-use spake2::{Ed25519Group, Identity, Password, Spake2};
+
 use std::{
     io::{Read, Write},
     net::TcpStream,
@@ -10,7 +10,7 @@ use std::{
 
 const MAX: usize = u16::MAX as usize;
 pub const CHUNK: usize = 60 * 1024;
-const VERSION: &[u8] = b"cerca/1";
+const VERSION: &[u8] = b"cerca/2";
 
 fn put(socket: &mut TcpStream, bytes: &[u8]) -> Result<()> {
     let size = u16::try_from(bytes.len())?;
@@ -36,27 +36,15 @@ pub struct Channel {
 }
 
 impl Channel {
-    pub fn connect(mut socket: TcpStream, pin: &str, sender: bool) -> Result<Self> {
+    pub fn connect(mut socket: TcpStream, key: &[u8; 32], sender: bool) -> Result<Self> {
         socket.set_nodelay(true)?;
         socket.set_read_timeout(Some(Duration::from_secs(8)))?;
         socket.set_write_timeout(Some(Duration::from_secs(8)))?;
-        let secret = Password::new(pin.as_bytes());
-        let a = Identity::new(b"cerca/1/send");
-        let b = Identity::new(b"cerca/1/receive");
-        let (session, msg) = if sender {
-            Spake2::<Ed25519Group>::start_a(&secret, &a, &b)
-        } else {
-            Spake2::<Ed25519Group>::start_b(&secret, &a, &b)
-        };
         let mut buf = vec![0; MAX];
         let mut plain = vec![0; MAX];
-        put(&mut socket, &msg)?;
-        let key = session
-            .finish(get(&mut socket, &mut buf[..128])?)
-            .map_err(|_| anyhow!("Identificación inválida"))?;
         let builder = snow::Builder::new("Noise_NNpsk0_25519_ChaChaPoly_SHA256".parse()?)
             .prologue(VERSION)?
-            .psk(0, key.as_slice().try_into()?)?;
+            .psk(0, key)?;
         let mut handshake = if sender {
             builder.build_initiator()?
         } else {

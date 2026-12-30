@@ -3,7 +3,7 @@ use cerca_core::{self as net, Offer, Peer, PORT};
 use robius_file_picker::{FileDialog, LocalFile};
 use std::{
     net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{mpsc, Arc, Mutex},
     thread,
     time::Duration,
@@ -40,87 +40,176 @@ impl Selection {
     }
 }
 
+use crate::store;
+use net::cloud::{Api, Device, Expired, Mailbox, Parcel, Session, DEFAULT_SERVER};
+use std::{
+    io::{Read, Write},
+    time::Instant,
+};
+
 pub enum Stage {
     Idle,
     Waiting(String),
-    Request(Ipv4Addr, Offer, mpsc::Sender<bool>),
+    Request(String, Offer, mpsc::Sender<bool>),
     Transfer(bool, Offer, u64),
     Success(String),
     Error(String),
 }
-
 pub struct State {
-    pub pin: String,
+    pub account: Option<Session>,
+    pub mailbox: Mailbox,
     pub peers: Vec<Peer>,
-    pub ips: Vec<Ipv4Addr>,
     pub stage: Stage,
     pub selection: Option<Selection>,
     pub warning: Option<String>,
-    pub listening: bool,
+    pub connected: bool,
+    pub refresh: bool,
+    dir: PathBuf,
+    path: PathBuf,
+    api: Api,
     socket: Option<TcpStream>,
+    cancelled: bool,
 }
-
 pub type Shared = Arc<Mutex<State>>;
-
 impl State {
+    fn clear(&mut self) {
+        self.account = None;
+        self.mailbox = Mailbox::default();
+        self.peers.clear();
+        self.selection = None;
+        self.connected = false;
+        if self.path.exists() && std::fs::remove_file(&self.path).is_err() {
+            self.warning = Some("No se pudo borrar la sesión local".into());
+        }
+    }
+    fn finish(&mut self, result: Result<String>) {
+        self.socket = None;
+        self.cancelled = false;
+        self.stage = match result {
+            Ok(msg) if msg.is_empty() => Stage::Idle,
+            Ok(msg) => Stage::Success(msg),
+            Err(e) => {
+                if e.is::<Expired>() {
+                    self.clear();
+                }
+                Stage::Error(e.to_string())
+            }
+        };
+        self.refresh = true;
+    }
     pub fn can_cancel(&self) -> bool {
         self.socket.is_some()
     }
     pub fn cancel(&mut self) {
-        if let Some(stream) = self.socket.take() {
-            let _ = stream.shutdown(Shutdown::Both);
-            self.stage = Stage::Waiting("Cancelando…".into());
+        self.cancelled = true;
+        if let Some(s) = self.socket.take() {
+            let _ = s.shutdown(Shutdown::Both);
         }
+        self.stage = Stage::Waiting("Cancelando…".into());
     }
-
-    fn finish(&mut self, result: Result<String>) {
-        self.socket = None;
-        self.stage = match result {
-            Ok(msg) => Stage::Success(msg),
-            Err(e) => Stage::Error(format!("{e}")),
-        };
-    }
-
-    pub fn progress(&mut self, send: bool, info: &Offer, n: u64) {
-        if let Stage::Transfer(_, _, done) = &mut self.stage {
-            *done = n;
+    fn progress(&mut self, sending: bool, info: &Offer, done: u64) -> Result<()> {
+        anyhow::ensure!(!self.cancelled, "Transferencia cancelada");
+        if let Stage::Transfer(_, _, n) = &mut self.stage {
+            *n = done;
         } else {
-            self.stage = Stage::Transfer(send, info.clone(), n);
+            self.stage = Stage::Transfer(sending, info.clone(), done);
         }
+        Ok(())
+    }
+    pub fn nearby(&self, id: &str) -> Option<Ipv4Addr> {
+        self.peers.iter().find(|p| p.id == id).map(|p| p.ip)
     }
 }
 
-pub fn initial() -> Shared {
+pub fn initial(dir: PathBuf) -> Shared {
+    let path = store::path(&dir);
+    let (account, devices) = match store::load(&path) {
+        Ok((s, d)) => (Some(s), d),
+        Err(_) => (None, vec![]),
+    };
     Arc::new(Mutex::new(State {
-        pin: net::fresh_pin(),
-        peers: vec![],
-        ips: net::addresses(),
+        account,
+        mailbox: Mailbox {
+            devices,
+            pending: vec![],
+        },
+        dir,
+        path,
+        api: Api::new(DEFAULT_SERVER).expect("Cerca HTTPS"),
         stage: Stage::Idle,
+        peers: vec![],
         selection: None,
         warning: None,
+        connected: false,
+        refresh: true,
         socket: None,
-        listening: false,
+        cancelled: false,
     }))
 }
-
-pub fn start(dir: PathBuf, id: u16) -> Shared {
-    let shared = initial();
+pub fn start(dir: PathBuf) -> Shared {
+    let shared = initial(dir);
     let weak = Arc::downgrade(&shared);
     thread::spawn(move || {
-        if net::discover(id, |peers| {
-            let Some(state) = weak.upgrade() else {
-                return false;
+        let mut next = Instant::now();
+        while let Some(shared) = weak.upgrade() {
+            thread::sleep(Duration::from_millis(400));
+            let (api, account) = {
+                let mut guard = shared.lock().unwrap();
+                if !matches!(guard.stage, Stage::Idle) || (!guard.refresh && Instant::now() < next)
+                {
+                    continue;
+                }
+                let Some(s) = guard.account.clone() else {
+                    continue;
+                };
+                guard.refresh = false;
+                (guard.api.clone(), s)
             };
-            let ips = net::addresses();
-            let mut guard = state.lock().unwrap();
-            guard.peers = peers;
-            guard.ips = ips;
-            true
-        })
-        .is_err()
-        {
-            if let Some(state) = weak.upgrade() {
-                state.lock().unwrap().warning = Some("Sin detección automática. Usa la IP.".into());
+            let result = api.sync(&account);
+            next = Instant::now() + Duration::from_secs(12);
+            let mut state = shared.lock().unwrap();
+            if state.account.as_ref().map(|s| &s.id) != Some(&account.id)
+                || !matches!(state.stage, Stage::Idle)
+            {
+                continue;
+            }
+            state.connected = result.is_ok();
+            match result {
+                Ok(mail) => {
+                    if state.mailbox.devices != mail.devices
+                        && store::save(&state.path, &account, &mail.devices).is_err()
+                    {
+                        state.warning = Some("No se pudo actualizar la lista sin conexión.".into());
+                    }
+                    state.mailbox = mail;
+                }
+                Err(e) if e.is::<Expired>() => state.finish(Err(e)),
+                Err(_) => {
+                    for d in &mut state.mailbox.devices {
+                        d.online = false;
+                    }
+                }
+            }
+        }
+    });
+    let weak = Arc::downgrade(&shared);
+    thread::spawn(move || {
+        while let Some(state) = weak.upgrade() {
+            thread::sleep(Duration::from_millis(750));
+            let id = state.lock().unwrap().account.as_ref().map(|s| s.id.clone());
+            drop(state);
+            if let Some(id) = id {
+                let _ = net::discover(&id, |peers| {
+                    let Some(state) = weak.upgrade() else {
+                        return false;
+                    };
+                    let mut state = state.lock().unwrap();
+                    if state.account.as_ref().map(|s| &s.id) != Some(&id) {
+                        return false;
+                    }
+                    state.peers = peers;
+                    true
+                });
             }
         }
     });
@@ -132,74 +221,204 @@ pub fn start(dir: PathBuf, id: u16) -> Shared {
         if listener.set_nonblocking(true).is_err() {
             return;
         }
-        if let Some(state) = weak.upgrade() {
-            state.lock().unwrap().listening = true;
-        }
         while weak.strong_count() > 0 {
             thread::sleep(Duration::from_millis(180));
-            let Ok((socket, SocketAddr::V4(from))) = listener.accept() else {
+            let Ok((mut socket, SocketAddr::V4(addr))) = listener.accept() else {
                 continue;
             };
-            if !net::local(*from.ip()) {
+            if !net::local(*addr.ip()) {
                 continue;
             }
+            let mut from = [0; 32];
+            if socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .is_err()
+                || socket.read_exact(&mut from).is_err()
+            {
+                continue;
+            }
+            let Ok(from) = std::str::from_utf8(&from) else {
+                continue;
+            };
             let Some(state) = weak.upgrade() else {
                 break;
             };
-            let pin = {
+            let (key, label, dir) = {
                 let mut guard = state.lock().unwrap();
                 if !matches!(guard.stage, Stage::Idle) {
                     continue;
                 }
-                guard.stage = Stage::Waiting("Verificando la conexión…".into());
+                let Some(s) = guard.account.as_ref() else {
+                    continue;
+                };
+                let Some(d) = guard.mailbox.devices.iter().find(|d| d.id == from) else {
+                    continue;
+                };
+                let result = (s.lan_key(from, &s.id), d.label.clone(), guard.dir.clone());
+                guard.stage = Stage::Waiting("Verificando equipo…".into());
                 guard.socket = socket.try_clone().ok();
-                let old = guard.pin.clone();
-                while old == guard.pin {
-                    guard.pin = net::fresh_pin();
-                }
-                old
+                result
             };
-            let mut offered = false;
+            let mut offered = None;
             let result = net::receive(
                 socket,
-                &pin,
+                &key,
                 &dir,
-                |offer| {
-                    let (answer, rx) = mpsc::channel();
-                    offered = true;
-                    state.lock().unwrap().stage = Stage::Request(*from.ip(), offer.clone(), answer);
+                |info| {
+                    offered = Some(info.clone());
+                    let (tx, rx) = mpsc::channel();
+                    state.lock().unwrap().stage = Stage::Request(label, info.clone(), tx);
                     rx.recv_timeout(net::WAIT).unwrap_or(false)
                 },
                 |done| {
                     let mut guard = state.lock().unwrap();
                     if let Stage::Transfer(_, _, n) = &mut guard.stage {
                         *n = done;
-                    } else if let Stage::Request(_, offer, _) = &guard.stage {
-                        guard.stage = Stage::Transfer(false, offer.clone(), done);
                     }
                 },
-                |tmp, name| {
-                    {
-                        let mut guard = state.lock().unwrap();
-                        guard.socket = None;
-                        guard.stage = Stage::Waiting("Guardando en Descargas…".into());
-                    }
-                    save(tmp, name)
-                },
+                |tmp, name| save_file(&state, tmp, name),
             );
             let mut guard = state.lock().unwrap();
-            if !offered {
-                guard.socket = None;
-                guard.warning = Some("Conexión fallida. Usa el nuevo PIN.".into());
-                guard.stage = Stage::Idle;
-            } else {
+            if offered.is_some() {
                 guard.finish(result);
+            } else {
+                guard.finish(Ok(String::new()));
             }
         }
     });
     shared
 }
+fn save_file(shared: &Shared, tmp: NamedTempFile, name: &str) -> Result<String> {
+    {
+        let mut state = shared.lock().unwrap();
+        state.socket = None;
+        state.stage = Stage::Waiting("Guardando en Descargas…".into());
+    }
+    save(tmp, name)
+}
 
+pub enum Job {
+    Auth {
+        create: bool,
+        user: String,
+        password: String,
+        label: String,
+    },
+    Send(Device, Selection, Option<Ipv4Addr>),
+    Fetch(Parcel),
+    Discard(String),
+    Revoke(String),
+}
+pub fn launch(shared: Shared, job: Job) {
+    thread::spawn(move || {
+        let result = execute(&shared, job);
+        shared.lock().unwrap().finish(result);
+    });
+}
+fn execute(shared: &Shared, job: Job) -> Result<String> {
+    let (api, dir, path, session) = {
+        let g = shared.lock().unwrap();
+        (
+            g.api.clone(),
+            g.dir.clone(),
+            g.path.clone(),
+            g.account.clone(),
+        )
+    };
+    if let Job::Auth {
+        create,
+        user,
+        password,
+        label,
+    } = job
+    {
+        let pass = zeroize::Zeroizing::new(password);
+        let account = api.auth(create, &user, &pass, &label)?;
+        let stored = store::save(&path, &account, &[]);
+        let mut guard = shared.lock().unwrap();
+        guard.account = Some(account);
+        guard.connected = true;
+        guard.warning = stored
+            .err()
+            .map(|_| "La sesión solo durará hasta cerrar Cerca.".into());
+        return Ok(String::new());
+    }
+    let s = session.context("Abre tu cuenta")?;
+    match job {
+        Job::Auth { .. } => unreachable!(),
+        Job::Revoke(id) => {
+            api.revoke(&s, &id)?;
+            let mut g = shared.lock().unwrap();
+            if id == s.id {
+                g.clear();
+            } else {
+                g.mailbox.devices.retain(|d| d.id != id);
+                g.mailbox.pending.retain(|p| p.sender != id);
+                store::save(&path, &s, &g.mailbox.devices)?;
+            }
+            Ok(String::new())
+        }
+        Job::Discard(id) => {
+            api.remove(&s, &id)?;
+            shared
+                .lock()
+                .unwrap()
+                .mailbox
+                .pending
+                .retain(|p| p.id != id);
+            Ok(String::new())
+        }
+        Job::Fetch(p) => {
+            let tmp = api.download(&s, &p, &dir, |n| {
+                shared.lock().unwrap().progress(false, &p.info, n)
+            })?;
+            let msg = save_file(shared, tmp, &p.info.name)?;
+            if api.remove(&s, &p.id).is_err() {
+                return Ok(format!("{msg}. Aún queda una copia en el buzón."));
+            }
+            shared
+                .lock()
+                .unwrap()
+                .mailbox
+                .pending
+                .retain(|m| m.id != p.id);
+            Ok(msg)
+        }
+        Job::Send(d, file, ip) => {
+            let msg = if let Some(ip) = ip {
+                let mut socket =
+                    TcpStream::connect_timeout(&(ip, PORT).into(), Duration::from_secs(6))
+                        .context("Sin acceso local. Prueba el envío por Internet.")?;
+                socket.write_all(s.id.as_bytes())?;
+                {
+                    let mut g = shared.lock().unwrap();
+                    g.socket = socket.try_clone().ok();
+                    g.stage = Stage::Waiting(format!("Esperando a {}…", d.label));
+                }
+                net::send(
+                    socket,
+                    &s.lan_key(&s.id, &d.id),
+                    &file.path,
+                    &file.info.name,
+                    |n| {
+                        let _ = shared.lock().unwrap().progress(true, &file.info, n);
+                    },
+                )?;
+                format!("{} se guardó en {}.", file.info.name, d.label)
+            } else {
+                api.upload(&s, &d.id, &file.path, &file.info, |n| {
+                    shared.lock().unwrap().progress(true, &file.info, n)
+                })?;
+                format!(
+                    "Disponible para {} durante 24 horas. Abre Cerca allí para descargarlo.",
+                    d.label
+                )
+            };
+            shared.lock().unwrap().selection = None;
+            Ok(msg)
+        }
+    }
+}
 #[cfg(not(target_os = "android"))]
 fn save(tmp: NamedTempFile, name: &str) -> Result<String> {
     Ok(format!(
@@ -256,89 +475,5 @@ pub fn pick(shared: Shared) {
             .lock()
             .unwrap()
             .finish(Err(anyhow!("Selector no disponible. {e:?}")));
-    }
-}
-
-pub fn send(shared: Shared, ip: Ipv4Addr, pin: String, file: Selection) {
-    thread::spawn(move || {
-        let result = (|| {
-            let socket = TcpStream::connect_timeout(&(ip, PORT).into(), Duration::from_secs(6))
-                .context("Equipo inaccesible. Revisa la IP, la Wi-Fi y el firewall.")?;
-            {
-                let mut guard = shared.lock().unwrap();
-                guard.socket = Some(socket.try_clone()?);
-                guard.stage = Stage::Waiting(format!("Esperando a {ip}…"));
-            }
-            net::send(socket, &pin, Path::new(&file.path), &file.info.name, |n| {
-                shared.lock().unwrap().progress(true, &file.info, n);
-            })?;
-            shared.lock().unwrap().selection = None;
-            Ok(format!("{} se guardó en {ip}", file.info.name))
-        })();
-        shared.lock().unwrap().finish(result);
-    });
-}
-
-#[cfg(all(test, not(target_os = "android")))]
-mod tests {
-    use super::*;
-    use std::{fs, time::Instant};
-
-    #[test]
-    #[ignore = "opens the production ports on a private IPv4 interface"]
-    fn local_service_receives_and_changes_pin() {
-        let ip = net::addresses()
-            .into_iter()
-            .next()
-            .expect("private network");
-        let dest = tempfile::tempdir().unwrap();
-        let source = tempfile::tempdir().unwrap();
-        let file = source.path().join("prueba.bin");
-        let data = vec![42; 2_000_001];
-        fs::write(&file, &data).unwrap();
-        let receiver = start(dest.path().to_owned(), 1234);
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while !receiver.lock().unwrap().listening {
-            assert!(Instant::now() < deadline);
-            thread::sleep(Duration::from_millis(20));
-        }
-        let pin = receiver.lock().unwrap().pin.clone();
-        let sender = initial();
-        send(
-            sender.clone(),
-            ip,
-            pin.clone(),
-            Selection::from_path(file, None).unwrap(),
-        );
-        loop {
-            assert!(Instant::now() < deadline);
-            {
-                let mut state = receiver.lock().unwrap();
-                match &state.stage {
-                    Stage::Request(_, info, reply) => {
-                        assert_eq!(info.name, "prueba.bin");
-                        reply.send(true).unwrap();
-                        state.stage = Stage::Transfer(false, info.clone(), 0);
-                    }
-                    Stage::Success(_) => {
-                        assert_ne!(pin, state.pin);
-                        break;
-                    }
-                    Stage::Error(e) => panic!("{e}"),
-                    _ => {}
-                }
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        loop {
-            assert!(Instant::now() < deadline);
-            match &sender.lock().unwrap().stage {
-                Stage::Success(_) => break,
-                Stage::Error(e) => panic!("{e}"),
-                _ => {}
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        assert_eq!(fs::read(dest.path().join("prueba.bin")).unwrap(), data);
     }
 }

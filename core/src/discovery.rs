@@ -1,4 +1,4 @@
-//! Small UDP beacons with no host name, PIN or file information.
+//! Small UDP beacons with no account or file information.
 use anyhow::Result;
 use if_addrs::IfAddr;
 use std::{
@@ -29,24 +29,25 @@ pub fn addresses() -> Vec<Ipv4Addr> {
 pub struct Peer {
     pub ip: Ipv4Addr,
     pub mobile: bool,
-    pub id: u16,
+    pub id: String,
 }
 
-pub fn discover(id: u16, mut update: impl FnMut(Vec<Peer>) -> bool) -> Result<()> {
+pub fn discover(id: &str, mut update: impl FnMut(Vec<Peer>) -> bool) -> Result<()> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PORT))?;
     socket.set_broadcast(true)?;
     socket.set_read_timeout(Some(Duration::from_millis(500)))?;
     let mut peers = BTreeMap::new();
-    let mut payload = *b"CERCA1?D00";
+    let mut payload = [0; 40];
+    payload[..8].copy_from_slice(b"CERCA2?D");
     if cfg!(target_os = "android") {
         payload[7] = b'M';
     }
-    payload[8..].copy_from_slice(&id.to_be_bytes());
+    payload[8..].copy_from_slice(id.as_bytes());
     let mut response = payload;
     response[6] = b'!';
     let mut next = Instant::now();
     let mut own = Vec::new();
-    let mut buf = [0; 32];
+    let mut buf = [0; 64];
     loop {
         let now = Instant::now();
         if now >= next {
@@ -70,11 +71,11 @@ pub fn discover(id: u16, mut update: impl FnMut(Vec<Peer>) -> bool) -> Result<()
             next = now + Duration::from_secs(2);
         }
         match socket.recv_from(&mut buf) {
-            Ok((10, SocketAddr::V4(addr)))
+            Ok((40, SocketAddr::V4(addr)))
                 if addr.port() == PORT
                     && local(*addr.ip())
                     && !own.contains(addr.ip())
-                    && &buf[..6] == b"CERCA1"
+                    && &buf[..6] == b"CERCA2"
                     && matches!(buf[6], b'?' | b'!')
                     && matches!(buf[7], b'D' | b'M') =>
             {
@@ -85,7 +86,7 @@ pub fn discover(id: u16, mut update: impl FnMut(Vec<Peer>) -> bool) -> Result<()
                 let peer = Peer {
                     ip,
                     mobile: buf[7] == b'M',
-                    id: u16::from_be_bytes([buf[8], buf[9]]),
+                    id: String::from_utf8_lossy(&buf[8..40]).into_owned(),
                 };
                 if buf[6] == b'?' {
                     let _ = socket.send_to(&response, addr);

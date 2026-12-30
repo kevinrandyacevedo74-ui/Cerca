@@ -1,4 +1,5 @@
 mod service;
+mod store;
 mod ui;
 
 use std::path::PathBuf;
@@ -11,7 +12,7 @@ pub fn desktop() -> eframe::Result {
         .join("Cerca");
     let opts = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([840.0, 600.0])
+            .with_inner_size([880.0, 670.0])
             .with_min_inner_size([350.0, 480.0])
             .with_icon(ui::icon()),
         ..Default::default()
